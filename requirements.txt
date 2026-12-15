@@ -7,6 +7,12 @@ matplotlib
 numpy
 pillow
 requests
+pysheds
+scipy
+shapely
+pyproj
+numba
 # GDAL (osgeo) must match your system libgdal. Easiest options:
 #   Ubuntu:  sudo apt install gdal-bin libgdal-dev python3-gdal
 #   conda:   conda install -c conda-forge gdal
+plotly
