@@ -64,6 +64,9 @@
   }
   label { display: block; font-weight: 600; font-size: 14px; margin: 14px 0 4px; }
   label:first-child { margin-top: 0; }
+  .notice.info { background: var(--paper); color: var(--ink-soft); border: 1px solid var(--line); }
+  label.sub { font-weight: 500; margin-top: 0; color: var(--ink-soft); }
+  #rainBlock.off { opacity: .5; }
   .hint { font-size: 13px; color: var(--ink-soft); margin: 4px 0 0; }
   input[type=text], input[type=password], input[type=number], select, input[type=file] {
     width: 100%; padding: 9px 10px; font: inherit; color: var(--ink);
@@ -115,6 +118,13 @@
   figure { margin: 0; }
   figure img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
   figcaption { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; font-weight: 600; font-size: 14px; }
+  .viewtabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 16px; }
+  .viewtabs button { font: inherit; font-weight: 600; font-size: 14px; padding: 9px 18px; border: 0; background: var(--panel); color: var(--ink); cursor: pointer; }
+  .viewtabs button + button { border-left: 1px solid var(--line); }
+  .viewtabs button.active { background: var(--water); color: #fff; }
+  @media (prefers-color-scheme: dark) { .viewtabs button.active { color: #06262d; } }
+  .viewtabs button:disabled { opacity: .45; cursor: not-allowed; }
+  iframe.viewer { width: 100%; height: 72vh; min-height: 440px; border: 1px solid var(--line); border-radius: 6px; background: #fff; margin-top: 14px; }
   .hidden { display: none; }
   @media (prefers-reduced-motion: reduce) { .bar > div { transition: none; } }
 </style>
@@ -133,7 +143,7 @@
   </svg>
   <div class="inner">
     <h1>Spring terrain maps</h1>
-    <p>Upload a boundary KML, set a contour interval, and get DEM, slope and aspect maps over satellite imagery.</p>
+    <p>Upload a boundary KML and get DEM, slope, aspect, drainage (stream orders), rain-driven flow velocity, waterlogging and runoff-flow maps, plus an interactive 3D rain simulation.</p>
   </div>
 </header>
 
@@ -148,7 +158,7 @@
       <input type="password" id="api_key" name="api_key" required spellcheck="false" autocapitalize="off">
       <button type="button" id="toggleKey" aria-pressed="false">Show</button>
     </div>
-    <p class="hint">Free from portal.opentopography.org. Used for this run only and not stored.</p>
+    <p class="hint">Free from portal.opentopography.org. Used for this run only and not stored. Not needed if you choose local DEM files under More settings.</p>
 
     <label for="kml">Boundary file (.kml)</label>
     <input type="file" id="kml" name="kml" accept=".kml" required>
@@ -157,6 +167,27 @@
     <label for="interval">Contour interval (m)</label>
     <input type="number" id="interval" name="interval" value="5" min="0.5" max="500" step="0.5">
     <p class="hint">Drawn on the slope map.</p>
+
+    <label class="check"><input type="checkbox" id="hydrology" name="hydrology" checked> Drainage network &amp; velocity maps</label>
+    <label class="check"><input type="checkbox" id="simulation" name="simulation" checked> Surface water simulation: waterlogging &amp; runoff flow maps</label>
+    <label class="check"><input type="checkbox" id="view3d_opt" name="view3d" checked> 3D model of the area and its buffer, boundary highlighted</label>
+    <p class="hint">The simulation works on flat land too, and still runs when no streams are found. Streams, if found, are included as channels.</p>
+    <div id="rainBlock">
+      <label>Rainfall intensity (mm/hr)</label>
+      <div class="row2">
+        <div>
+          <label for="rain_min" class="sub">Minimum</label>
+          <input type="number" id="rain_min" name="rain_min" value="10" min="0.1" max="500" step="0.5">
+        </div>
+        <div>
+          <label for="rain_max" class="sub">Maximum</label>
+          <input type="number" id="rain_max" name="rain_max" value="100" min="0.1" max="500" step="0.5">
+        </div>
+      </div>
+      <label for="rain_duration_min" class="sub">Rain duration (minutes)</label>
+      <input type="number" id="rain_duration_min" name="rain_duration_min" value="60" min="1" max="720" step="5">
+      <p class="hint">One set of maps is made for each intensity (equal values give one set). The simulation runs the rain for this long, then the same time again with no rain to show what stays waterlogged. The 3D model shows the maximum intensity.</p>
+    </div>
 
     <details>
       <summary>More settings</summary>
@@ -183,16 +214,45 @@
         </div>
       </div>
       <label class="check"><input type="checkbox" name="basemap" checked> Satellite basemap</label>
+
+      <label for="local_dems">Local DEM files (optional)</label>
+      <input type="file" id="local_dems" name="local_dems" accept="{{ dem_extensions }}" multiple>
+      <p class="hint">GeoTIFF, IMG or HGT, with a CRS stored in the file. Select several tiles at once if you have them: the best file, or a mosaic of neighbouring tiles, is chosen automatically for your boundary and OpenTopography is not used. Elevation must be in metres. For flat land and waterlogging, a high-resolution DEM (LiDAR or drone survey) matters more than anything else.</p>
+      {% if server_dems %}
+      <label class="check"><input type="checkbox" name="use_server_dems"> Also search the server's DEM library</label>
+      {% endif %}
+
+      <div class="row2">
+        <div>
+          <label for="stream_threshold_ha">Stream threshold (ha)</label>
+          <input type="number" id="stream_threshold_ha" name="stream_threshold_ha" value="5" min="0.05" max="1000" step="0.5">
+        </div>
+        <div>
+          <label for="runoff_coef">Runoff coefficient (0–1)</label>
+          <input type="number" id="runoff_coef" name="runoff_coef" value="0.5" min="0.05" max="1" step="0.05">
+        </div>
+      </div>
+      <p class="hint">Stream threshold = upslope area needed to start a stream. Lower it for more stream orders. Runoff coefficient = share of rain that runs off; use 1 for saturated soil (worst case for waterlogging).</p>
+      <div class="row2">
+        <div>
+          <label for="manning_overland">Manning n, hillslope</label>
+          <input type="number" id="manning_overland" name="manning_overland" value="0.15" min="0.01" max="1" step="0.01">
+        </div>
+        <div>
+          <label for="manning_channel">Manning n, channel</label>
+          <input type="number" id="manning_channel" name="manning_channel" value="0.05" min="0.01" max="0.3" step="0.005">
+        </div>
+      </div>
     </details>
 
-    <p class="notice">Elevation data is 30 m resolution. Upscaling smooths it but adds no real detail, so contours finer than about 5 m reflect interpolation, not ground truth.</p>
+    <p class="notice">Elevation data is 30 m resolution. Upscaling smooths it but adds no real detail, so contours finer than about 5 m reflect interpolation, not ground truth. The same limit applies to streams, velocities and the water-depth maps: they are a screening estimate (uniform rain, runoff coefficient instead of infiltration, no drains or culverts), good for comparing where water concentrates, ponds and moves fast, not for design values. On flat land, 30 m DEM noise is often larger than the real relief, so ponding locations there are indicative only.</p>
 
     <button type="submit" class="primary" id="go">Generate maps</button>
   </form>
 
   <section class="results" aria-live="polite">
     <div id="err" class="alert hidden" role="alert"></div>
-    <p id="empty" class="empty">Maps will appear here after you generate them. A typical run takes one to three minutes.</p>
+    <p id="empty" class="empty">Maps will appear here after you generate them. A typical run takes two to five minutes.</p>
 
     <div id="progress" class="hidden">
       <p class="status" id="status">Queued</p>
@@ -201,9 +261,19 @@
     </div>
 
     <div id="done" class="hidden">
+      <p id="note" class="notice info hidden"></p>
+      <p id="warn" class="notice hidden" role="status"></p>
       <div class="toolbar">
         <a class="btn primary" id="zipLink" href="#">Download all (ZIP)</a>
         <span id="rasters"></span>
+      </div>
+      <div class="viewtabs" id="viewTabs" role="tablist" aria-label="Map view">
+        <button type="button" id="tab2d" class="active" role="tab" aria-selected="true">2D maps</button>
+        <button type="button" id="tab3d" role="tab" aria-selected="false">3D model</button>
+      </div>
+      <div id="view3d" class="hidden">
+        <iframe id="frame3d" class="viewer" title="Interactive 3D model" sandbox="allow-scripts"></iframe>
+        <p class="hint">Drag to rotate, scroll or pinch to zoom. Colour = inside your boundary, grey = buffer zone, red line = KML boundary, gold line = buffer edge. Use the menus in the viewer to switch layer (elevation / slope) and overlay (rain water, streams); press Play to watch the rain. <a id="open3d" href="#" target="_blank" rel="noopener">Open full screen</a></p>
       </div>
       <div class="maps" id="maps"></div>
     </div>
@@ -213,9 +283,43 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const form = $("form"), go = $("go");
-const labels = { "dem_plot.png": "Elevation (DEM)", "slope_plot.png": "Slope with contours", "aspect_plot.png": "Aspect" };
-const rasterLabels = { "cropped_dem.tif": "DEM GeoTIFF", "slope.tif": "Slope GeoTIFF", "aspect.tif": "Aspect GeoTIFF" };
+const labels = {
+  "dem_plot.png": "Elevation (DEM)", "slope_plot.png": "Slope with contours", "aspect_plot.png": "Aspect",
+  "drainage_plot.png": "Drainage network (Strahler stream orders)",
+  "velocity_min_plot.png": "Flow velocity: minimum rainfall",
+  "velocity_max_plot.png": "Flow velocity: maximum rainfall",
+  "waterlogging_min_plot.png": "Waterlogging: minimum rainfall",
+  "waterlogging_max_plot.png": "Waterlogging: maximum rainfall",
+  "runoff_flow_min_plot.png": "Surface runoff flow: minimum rainfall",
+  "runoff_flow_max_plot.png": "Surface runoff flow: maximum rainfall",
+  "terrain_3d.png": "3D view: colour = inside boundary, grey = buffer",
+};
+const rasterLabels = {
+  "cropped_dem.tif": "DEM GeoTIFF", "slope.tif": "Slope GeoTIFF", "aspect.tif": "Aspect GeoTIFF",
+  "velocity_min.tif": "Velocity (min) GeoTIFF", "velocity_max.tif": "Velocity (max) GeoTIFF",
+  "streams.geojson": "Streams GeoJSON", "streams.kml": "Streams KML (Google Earth)",
+  "water_depth_max_min.tif": "Peak depth (min) GeoTIFF", "water_depth_max_max.tif": "Peak depth (max) GeoTIFF",
+  "water_depth_final_min.tif": "Depth after drain-down (min) GeoTIFF", "water_depth_final_max.tif": "Depth after drain-down (max) GeoTIFF",
+  "terrain_3d.html": "Open 3D model full screen",
+};
 let timer = null;
+
+function syncKeyRequired() {
+  const hasLocal = $("local_dems").files.length > 0 ||
+    (document.querySelector('[name="use_server_dems"]') || {}).checked;
+  $("api_key").required = !hasLocal;
+}
+$("local_dems").addEventListener("change", syncKeyRequired);
+const srv = document.querySelector('[name="use_server_dems"]');
+if (srv) srv.addEventListener("change", syncKeyRequired);
+
+function syncRain() {
+  const on = $("hydrology").checked || $("simulation").checked;
+  $("rainBlock").classList.toggle("off", !on);
+  ["rain_min", "rain_max", "rain_duration_min"].forEach((id) => { $(id).disabled = !on; });
+}
+$("hydrology").addEventListener("change", syncRain);
+$("simulation").addEventListener("change", syncRain);
 
 $("toggleKey").addEventListener("click", (e) => {
   const input = $("api_key");
@@ -231,6 +335,8 @@ function showError(msg) {
 }
 function resetView() {
   $("err").classList.add("hidden");
+  $("warn").classList.add("hidden");
+  $("note").classList.add("hidden");
   $("empty").classList.add("hidden");
   $("done").classList.add("hidden");
   $("progress").classList.remove("hidden");
@@ -282,10 +388,38 @@ async function poll(jobId, since) {
   }
 }
 
+function setView(mode) {
+  const is3d = mode === "3d";
+  $("tab2d").classList.toggle("active", !is3d); $("tab3d").classList.toggle("active", is3d);
+  $("tab2d").setAttribute("aria-selected", String(!is3d)); $("tab3d").setAttribute("aria-selected", String(is3d));
+  $("maps").classList.toggle("hidden", is3d);
+  $("view3d").classList.toggle("hidden", !is3d);
+  const f = $("frame3d");
+  if (is3d && !f.getAttribute("src") && f.dataset.src) f.src = f.dataset.src;   // load the viewer on first use
+}
+$("tab2d").addEventListener("click", () => setView("2d"));
+$("tab3d").addEventListener("click", () => setView("3d"));
+
 function render(jobId, d) {
+  const has3d = d.rasters.includes("terrain_3d.html");
+  const frame = $("frame3d");
+  frame.removeAttribute("src");
+  frame.dataset.src = has3d ? `/jobs/${jobId}/files/terrain_3d.html` : "";
+  $("open3d").href = frame.dataset.src || "#";
+  $("tab3d").disabled = !has3d;
+  $("tab3d").title = has3d ? "" : "No 3D model was generated for this run";
+  setView("2d");
   $("progress").classList.add("hidden");
   $("done").classList.remove("hidden");
   $("zipLink").href = `/jobs/${jobId}/files/terrain_maps.zip`;
+  if (d.notes && d.notes.length) {
+    $("note").textContent = d.notes.join(" ");
+    $("note").classList.remove("hidden");
+  }
+  if (d.warnings && d.warnings.length) {
+    $("warn").textContent = d.warnings.join(" ");
+    $("warn").classList.remove("hidden");
+  }
 
   d.maps.forEach((name) => {
     const url = `/jobs/${jobId}/files/${name}`;
@@ -300,7 +434,11 @@ function render(jobId, d) {
   });
   d.rasters.forEach((name) => {
     const a = document.createElement("a");
-    a.className = "btn"; a.href = `/jobs/${jobId}/files/${name}?dl=1`; a.textContent = rasterLabels[name] || name;
+    const isView = name.endsWith(".html");           // the 3D viewer opens in a new tab
+    a.className = isView ? "btn primary" : "btn";
+    a.href = `/jobs/${jobId}/files/${name}` + (isView ? "" : "?dl=1");
+    if (isView) { a.target = "_blank"; a.rel = "noopener"; }
+    a.textContent = rasterLabels[name] || name;
     $("rasters").append(a, " ");
   });
 }
